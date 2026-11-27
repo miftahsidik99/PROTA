@@ -12,7 +12,7 @@ import {
     Printer, User, Edit, Brain, ThumbsUp, Coffee, LogOut, Trash2, Search, Lock, Unlock, 
     Plus, Menu, Users, ClipboardCheck, BookMarked, CalendarRange, Award, CheckSquare, 
     Layers, PenLine, CheckCheck, Upload, RotateCcw, ClipboardPaste, FileSpreadsheet, Copy,
-    Play, ExternalLink, Video, Youtube, Tv, Link as LinkIcon
+    Play, ExternalLink, Video, Youtube, Tv, Link as LinkIcon, Share2, Smartphone
 } from 'lucide-react';
 
 
@@ -46,6 +46,16 @@ import {
     RpmValidationResult,
     SmartRecommendationResult
 } from './curriculumHelper';
+import {
+    ProtaConfigBackupFile,
+    collectSelectiveBackupData,
+    downloadBackupFileCrossPlatform,
+    shareBackupFileCrossPlatform,
+    serializeBackupJson,
+    readBackupFileAsText,
+    parseAndValidateSelectiveBackup,
+    applySelectiveBackupToStorage
+} from './backupRestoreHelper';
 
 
 
@@ -1337,7 +1347,7 @@ interface CalendarPageViewProps {
     saveActivityLog: (log: ActivityLog) => void;
 }
 
-const CalendarPageView = ({
+const CalendarPageView: React.FC<CalendarPageViewProps> = ({
     selectedClass,
     setSelectedClass,
     selectedSubject,
@@ -2556,25 +2566,38 @@ const DaftarSiswaView: React.FC<{
     const [showPasteModal, setShowPasteModal] = useState<boolean>(false);
     const [pasteText, setPasteText] = useState<string>('');
 
+    const persistStudentsList = (nextList: StudentRecord[]) => {
+        try {
+            localStorage.setItem(storageKey, JSON.stringify(nextList));
+        } catch (e) {}
+    };
+
     // Update single field of a student
     const updateStudentField = (id: string, field: keyof StudentRecord, value: any) => {
-        setStudents(prev => prev.map(s => {
-            if (s.id === id) {
-                return { ...s, [field]: value, nis: field === 'nipd' ? value : s.nis };
-            }
-            return s;
-        }));
+        setStudents(prev => {
+            const next = prev.map(s => {
+                if (s.id === id) {
+                    return { ...s, [field]: value, nis: field === 'nipd' ? value : s.nis };
+                }
+                return s;
+            });
+            persistStudentsList(next);
+            return next;
+        });
     };
 
     // Delete single student
     const handleDeleteRow = (id: string) => {
-        setStudents(prev => prev.filter(s => s.id !== id));
+        setStudents(prev => {
+            const next = prev.filter(s => s.id !== id);
+            persistStudentsList(next);
+            return next;
+        });
     };
 
     // Add empty rows
     const handleAddRows = (count: number = 1) => {
         const newRows: StudentRecord[] = [];
-        const baseIndex = students.length;
         for (let i = 0; i < count; i++) {
             newRows.push({
                 id: (Date.now() + i).toString(),
@@ -2592,7 +2615,11 @@ const DaftarSiswaView: React.FC<{
                 notes: 'Aktif'
             });
         }
-        setStudents(prev => [...prev, ...newRows]);
+        setStudents(prev => {
+            const next = [...prev, ...newRows];
+            persistStudentsList(next);
+            return next;
+        });
     };
 
     // Save Data
@@ -9672,41 +9699,166 @@ const App = () => {
     };
   }, [user, appStage]);
 
-  const handleBackup = async () => {
+  const [restoreVersion, setRestoreVersion] = useState(0);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [backupModalTab, setBackupModalTab] = useState<'backup' | 'restore'>('backup');
+  const [backupSnapshot, setBackupSnapshot] = useState<ProtaConfigBackupFile | null>(null);
+  const [restorePasteText, setRestorePasteText] = useState('');
+  const [backupModalFeedback, setBackupModalFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const restoreFileInputRef = useRef<HTMLInputElement>(null);
+
+  const buildCurrentSelectiveBackup = (): ProtaConfigBackupFile => {
+    return collectSelectiveBackupData({
+      calendarEvents,
+      academicYearStart,
+      isYearLocked,
+      schoolDaysCount,
+      classSchedules,
+      classDailyJP,
+    });
+  };
+
+  const openBackupModal = (tab: 'backup' | 'restore' = 'backup') => {
+    const snapshot = buildCurrentSelectiveBackup();
+    setBackupSnapshot(snapshot);
+    setBackupModalTab(tab);
+    setBackupModalFeedback(null);
+    setShowBackupModal(true);
+  };
+
+  const handleBackup = () => {
     try {
-      if (!user) return;
-      const data = await activitiesDB.getItem(user.email) || [];
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `backup_prota_${user.email}_${formatDateLocal(new Date())}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch(e) {
-      alert('Gagal melakukan backup');
+      const snapshot = buildCurrentSelectiveBackup();
+      setBackupSnapshot(snapshot);
+      setBackupModalTab('backup');
+      const { fileName } = downloadBackupFileCrossPlatform(snapshot);
+      setBackupModalFeedback({
+        type: 'success',
+        text: `File backup "${fileName}" berhasil disiapkan (Data Siswa, Kalender Akademik, & Jadwal Mengajar). Jika di Android/iOS file tidak otomatis tersimpan, gunakan tombol "Bagikan / Simpan ke Files" di bawah.`
+      });
+      setShowBackupModal(true);
+    } catch (e: any) {
+      setBackupModalFeedback({
+        type: 'error',
+        text: `Gagal membuat file backup: ${e?.message || 'Kesalahan tidak diketahui'}`
+      });
+      setShowBackupModal(true);
     }
+  };
+
+  const handleDownloadBackupFromModal = () => {
+    try {
+      const snapshot = buildCurrentSelectiveBackup();
+      setBackupSnapshot(snapshot);
+      const { fileName } = downloadBackupFileCrossPlatform(snapshot);
+      setBackupModalFeedback({
+        type: 'success',
+        text: `File "${fileName}" berhasil diunduh ke perangkat Anda.`
+      });
+    } catch (e: any) {
+      setBackupModalFeedback({
+        type: 'error',
+        text: `Gagal mengunduh file backup: ${e?.message || 'Silakan gunakan tombol Salin JSON atau Bagikan.'}`
+      });
+    }
+  };
+
+  const handleShareBackup = async () => {
+    try {
+      const snapshot = buildCurrentSelectiveBackup();
+      setBackupSnapshot(snapshot);
+      const shared = await shareBackupFileCrossPlatform(snapshot);
+      if (shared) {
+        setBackupModalFeedback({
+          type: 'success',
+          text: 'File backup berhasil dibagikan / disimpan melalui menu perangkat.'
+        });
+      } else {
+        handleDownloadBackupFromModal();
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      setBackupModalFeedback({
+        type: 'info',
+        text: 'Fitur Bagikan langsung tidak tersedia di browser ini. Silakan gunakan tombol "Unduh File (.json)" atau "Salin Teks Backup".'
+      });
+    }
+  };
+
+  const handleCopyBackupJson = async () => {
+    try {
+      const snapshot = buildCurrentSelectiveBackup();
+      setBackupSnapshot(snapshot);
+      const text = serializeBackupJson(snapshot);
+      await navigator.clipboard.writeText(text);
+      setBackupModalFeedback({
+        type: 'success',
+        text: 'Teks JSON backup berhasil disalin! Anda dapat menempelkannya di perangkat lain pada tab Restore Data.'
+      });
+    } catch {
+      setBackupModalFeedback({
+        type: 'error',
+        text: 'Browser memblokir penyalinan otomatis. Silakan gunakan tombol "Unduh File (.json)".'
+      });
+    }
+  };
+
+  const applyParsedBackupText = (rawText: string) => {
+    const validated = parseAndValidateSelectiveBackup(rawText);
+    const result = applySelectiveBackupToStorage(validated);
+
+    setCalendarEvents(result.restoredCalendarEvents);
+    setAcademicYearStart(result.restoredAcademicYearStart);
+    setIsYearLocked(result.restoredIsYearLocked);
+    setSchoolDaysCount(result.restoredSchoolDaysCount);
+    setClassSchedules(result.restoredClassSchedules);
+    setClassDailyJP(result.restoredClassDailyJP);
+    setUserIdentity(prev => ({
+      ...prev,
+      academicYear: `${result.restoredAcademicYearStart}/${result.restoredAcademicYearStart + 1}`
+    }));
+
+    setRestoreVersion(v => v + 1);
+    setBackupSnapshot(buildCurrentSelectiveBackup());
+
+    const s = result.summary;
+    const summaryText = `Restore berhasil! Dipulihkan: Data Siswa (${s.totalSiswa} siswa di ${s.totalKelasSiswa} kelas), Kalender Akademik (${s.totalAgendaKalender} agenda, TA ${s.academicYearStart}/${s.academicYearStart + 1}), dan Jadwal Mengajar (${s.totalKelasJadwal} kelas, ${s.totalSlotJadwal} slot).`;
+    const fullText = result.warnings.length > 0 ? `${summaryText} Catatan: ${result.warnings.join(' ')}` : summaryText;
+
+    setBackupModalFeedback({ type: 'success', text: fullText });
+    setSaveToastMessage('Data Siswa, Kalender Akademik & Jadwal Mengajar berhasil dipulihkan!');
+    setShowSaveToast(true);
+    setRestorePasteText('');
   };
 
   const handleRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     try {
-      if (!user || !e.target.files?.[0]) return;
-      const file = e.target.files[0];
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      if (Array.isArray(parsed)) {
-          await activitiesDB.setItem(user.email, parsed);
-          setActivities(parsed);
-          alert('Berhasil merestore data!');
-      } else {
-          alert('Format file tidak valid.');
-      }
-    } catch(err) {
-      alert('Gagal merestore data');
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await readBackupFileAsText(file);
+      applyParsedBackupText(text);
+      setBackupModalTab('restore');
+      setShowBackupModal(true);
+    } catch (err: any) {
+      setBackupModalTab('restore');
+      setBackupModalFeedback({
+        type: 'error',
+        text: err?.message || 'Gagal merestore data dari file yang dipilih.'
+      });
+      setShowBackupModal(true);
     }
     if (e.target) e.target.value = '';
+  };
+
+  const handleRestoreFromPaste = () => {
+    try {
+      applyParsedBackupText(restorePasteText);
+    } catch (err: any) {
+      setBackupModalFeedback({
+        type: 'error',
+        text: err?.message || 'Gagal memproses teks JSON backup.'
+      });
+    }
   };
 
 const [apiKeyInput, setApiKeyInput] = useState(localStorage.getItem('prota_custom_api_key') || '');
@@ -9979,14 +10131,33 @@ const [registerClass, setRegisterClass] = useState<string>('Kelas 1');
   };
 
   // Schedules & Config
-  const [classSchedules, setClassSchedules] = useState<Record<string, string[]>>({});
+  const [classSchedules, setClassSchedules] = useState<Record<string, string[]>>(() => {
+      try {
+          const saved = localStorage.getItem('prota_class_schedules');
+          return saved ? JSON.parse(saved) : {};
+      } catch {
+          return {};
+      }
+  });
+  useEffect(() => {
+      try {
+          localStorage.setItem('prota_class_schedules', JSON.stringify(classSchedules));
+      } catch {}
+  }, [classSchedules]);
+
   const [classDailyJP, setClassDailyJP] = useState<Record<string, Record<string, number>>>(() => {
-      const saved = localStorage.getItem('prota_class_daily_jp');
-      return saved ? JSON.parse(saved) : {};
+      try {
+          const saved = localStorage.getItem('prota_class_daily_jp');
+          return saved ? JSON.parse(saved) : {};
+      } catch {
+          return {};
+      }
   });
 
   useEffect(() => {
-      localStorage.setItem('prota_class_daily_jp', JSON.stringify(classDailyJP));
+      try {
+          localStorage.setItem('prota_class_daily_jp', JSON.stringify(classDailyJP));
+      } catch {}
   }, [classDailyJP]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(() => {
     try {
@@ -9995,6 +10166,11 @@ const [registerClass, setRegisterClass] = useState<string>('Kelas 1');
     } catch(e) {}
     return DEFAULT_CALENDAR_EVENTS;
   });
+  useEffect(() => {
+    try {
+        localStorage.setItem('prota_calendar_events', JSON.stringify(calendarEvents));
+    } catch {}
+  }, [calendarEvents]);
   const [editingCalendarEvent, setEditingCalendarEvent] = useState<{dateStr: string, endDateStr?: string, ev?: CalendarEvent} | null>(null);
   const [isYearLocked, setIsYearLocked] = useState<boolean>(() => {
       return localStorage.getItem('prota_academic_year_locked') === 'true';
@@ -12905,6 +13081,207 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
         </div>
       )}
 
+      {/* Backup & Restore Selective Config Modal */}
+      {showBackupModal && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]">
+            <div className="bg-gradient-to-r from-emerald-700 to-teal-600 p-5 text-white flex justify-between items-center shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-white/20 rounded-xl backdrop-blur-sm">
+                  <Save className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base">Backup &amp; Restore Data Konfigurasi</h3>
+                  <p className="text-[11px] text-emerald-100">Kompatibel di Laptop, Android &amp; iOS • Lintas Akun</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowBackupModal(false)}
+                className="p-1.5 hover:bg-white/20 rounded-full transition-colors text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Tabs */}
+            <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 shrink-0">
+              <button
+                onClick={() => {
+                  setBackupSnapshot(buildCurrentSelectiveBackup());
+                  setBackupModalFeedback(null);
+                  setBackupModalTab('backup');
+                }}
+                className={`py-3 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  backupModalTab === 'backup'
+                    ? 'bg-white text-emerald-700 border-b-2 border-emerald-600'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Download className="w-4 h-4" /> Backup Data
+              </button>
+              <button
+                onClick={() => {
+                  setBackupModalFeedback(null);
+                  setBackupModalTab('restore');
+                }}
+                className={`py-3 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  backupModalTab === 'restore'
+                    ? 'bg-white text-orange-700 border-b-2 border-orange-500'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Upload className="w-4 h-4" /> Restore Data
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto bg-slate-50/50">
+              {backupModalFeedback && (
+                <div
+                  className={`p-3.5 rounded-xl text-xs font-semibold flex items-start justify-between gap-2 ${
+                    backupModalFeedback.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : backupModalFeedback.type === 'error'
+                      ? 'bg-red-50 text-red-800 border border-red-200'
+                      : 'bg-blue-50 text-blue-800 border border-blue-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    {backupModalFeedback.type === 'success' ? (
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : backupModalFeedback.type === 'error' ? (
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                    )}
+                    <span className="leading-relaxed">{backupModalFeedback.text}</span>
+                  </div>
+                  <button
+                    onClick={() => setBackupModalFeedback(null)}
+                    className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {backupModalTab === 'backup' ? (
+                <div className="space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                    <div className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Cakupan Data yang Dicadangkan (Hanya 3 Modul)
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                        <div className="flex items-center gap-2.5">
+                          <Users className="w-4 h-4 text-emerald-600" />
+                          <span className="text-xs font-bold text-slate-800">1. Data Siswa &amp; Rombel</span>
+                        </div>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                          {backupSnapshot?.summary.totalSiswa || 0} siswa ({backupSnapshot?.summary.totalKelasSiswa || 0} kelas)
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                        <div className="flex items-center gap-2.5">
+                          <CalendarDays className="w-4 h-4 text-blue-600" />
+                          <span className="text-xs font-bold text-slate-800">2. Kalender Akademik</span>
+                        </div>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800">
+                          {backupSnapshot?.summary.totalAgendaKalender || 0} agenda • TA {backupSnapshot?.summary.academicYearStart || academicYearStart}/{(backupSnapshot?.summary.academicYearStart || academicYearStart) + 1}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                        <div className="flex items-center gap-2.5">
+                          <Clock className="w-4 h-4 text-amber-600" />
+                          <span className="text-xs font-bold text-slate-800">3. Jadwal Mengajar</span>
+                        </div>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">
+                          {backupSnapshot?.summary.totalKelasJadwal || 0} kelas ({backupSnapshot?.summary.totalSlotJadwal || 0} slot • {backupSnapshot?.summary.schoolDaysCount || schoolDaysCount} hari)
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      File backup bersifat netral akun dan dapat dipulihkan oleh siapa saja pada perangkat Laptop, Android, maupun iPhone/iPad (iOS).
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      onClick={handleDownloadBackupFromModal}
+                      className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <FileDown className="w-4 h-4" /> Unduh File (.json)
+                    </button>
+
+                    <button
+                      onClick={handleShareBackup}
+                      className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Share2 className="w-4 h-4" /> Bagikan / Simpan (Android/iOS)
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={handleCopyBackupJson}
+                    className="w-full py-2 px-4 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Salin Data Backup sebagai Teks (Cadangan WebView)
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <Smartphone className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                      <div className="text-xs text-slate-600 leading-relaxed">
+                        Pilih file <span className="font-bold text-slate-800">.json</span> hasil backup dari Laptop, Android, atau iOS (Files / iCloud Drive / Google Drive / WhatsApp). Data akun login &amp; profil Anda saat ini tidak akan berubah.
+                      </div>
+                    </div>
+
+                    <input
+                      ref={restoreFileInputRef}
+                      type="file"
+                      accept=".json,application/json,text/json,text/plain,*/*"
+                      onChange={handleRestore}
+                      className="sr-only"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => restoreFileInputRef.current?.click()}
+                      className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <FileOutput className="w-4 h-4" /> Pilih File Backup (.json) dari Perangkat
+                    </button>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Alternatif: Tempel Teks JSON Backup (Jika File Picker Dibatasi)
+                    </label>
+                    <textarea
+                      value={restorePasteText}
+                      onChange={(e) => setRestorePasteText(e.target.value)}
+                      placeholder='Tempel isi file JSON backup di sini (diawali dengan { "format": "perangkat-ajar-sd-backup"... })'
+                      rows={4}
+                      className="w-full p-3 rounded-xl border border-slate-300 text-xs font-mono bg-slate-50 focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleRestoreFromPaste}
+                      disabled={!restorePasteText.trim()}
+                      className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5" /> Restore dari Teks JSON
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* JP Reference Modal */}
       {showJpReference && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200">
@@ -13379,11 +13756,13 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
                                 <span>Backup Data</span>
                             </button>
 
-                            <label className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2.5 transition-colors cursor-pointer">
+                            <button
+                                onClick={() => openBackupModal('restore')}
+                                className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                            >
                                 <Upload className="w-3.5 h-3.5 text-slate-400" />
                                 <span>Restore Data</span>
-                                <input type="file" accept=".json" onChange={handleRestore} className="hidden" />
-                            </label>
+                            </button>
 
                             <button
                                 onClick={() => {
@@ -13445,12 +13824,14 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
             />
         ) : currentView === 'daftar_siswa' ? (
             <DaftarSiswaView 
+                key={`daftar_siswa-${restoreVersion}`}
                 selectedClass={selectedClass}
                 setSelectedClass={setSelectedClass}
                 identity={userIdentity}
             />
         ) : currentView === 'presensi' ? (
             <PresensiView 
+                key={`presensi-${restoreVersion}`}
                 selectedClass={selectedClass}
                 setSelectedClass={setSelectedClass}
                 selectedSubject={selectedSubject}
@@ -13463,6 +13844,7 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
             />
         ) : currentView === 'jadwal_mengajar' ? (
             <JadwalMengajarView 
+                key={`jadwal_mengajar-${restoreVersion}`}
                 selectedClass={selectedClass}
                 classSchedules={classSchedules}
                 toggleScheduleDay={toggleScheduleDay}
@@ -13474,6 +13856,7 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
             />
         ) : currentView === 'hari_efektif' ? (
             <HariEfektifView 
+                key={`hari_efektif-${restoreVersion}`}
                 selectedClass={selectedClass}
                 setSelectedClass={setSelectedClass}
                 selectedSubject={selectedSubject}
@@ -13487,6 +13870,7 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
             />
         ) : currentView === 'kktp' ? (
             <KKTPView 
+                key={`kktp-${restoreVersion}`}
                 selectedSubject={selectedSubject}
                 setSelectedSubject={setSelectedSubject}
                 selectedClass={selectedClass}
@@ -13502,6 +13886,7 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
             />
         ) : currentView === 'jurnal' ? (
             <JurnalView 
+                key={`jurnal-${restoreVersion}`}
                 selectedSubject={selectedSubject}
                 setSelectedSubject={setSelectedSubject}
                 selectedClass={selectedClass}
@@ -13551,6 +13936,7 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
             />
         ) : currentView === 'calendar' ? (
             <CalendarPageView 
+                key={`calendar-${restoreVersion}`}
                 selectedClass={selectedClass}
                 setSelectedClass={setSelectedClass}
                 selectedSubject={selectedSubject}
@@ -13597,13 +13983,12 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
                         {activities.length > 0 && (
                             
                             <div className="flex items-center gap-2">
-                                <button onClick={handleBackup} className="text-xs flex items-center gap-1 font-semibold bg-green-50 text-green-600 hover:bg-green-100 px-3 py-1.5 rounded-lg transition-colors">
-                                    <FileDown className="w-3.5 h-3.5" /> Backup Database
+                                <button onClick={handleBackup} className="text-xs flex items-center gap-1 font-semibold bg-green-50 text-green-600 hover:bg-green-100 px-3 py-1.5 rounded-lg transition-colors cursor-pointer">
+                                    <FileDown className="w-3.5 h-3.5" /> Backup Data
                                 </button>
-                                <label className="text-xs flex items-center gap-1 font-semibold bg-orange-50 text-orange-600 hover:bg-orange-100 px-3 py-1.5 rounded-lg transition-colors cursor-pointer">
-                                    <FileOutput className="w-3.5 h-3.5" /> Restore Database
-                                    <input type="file" accept=".json" onChange={handleRestore} className="hidden" />
-                                </label>
+                                <button onClick={() => openBackupModal('restore')} className="text-xs flex items-center gap-1 font-semibold bg-orange-50 text-orange-600 hover:bg-orange-100 px-3 py-1.5 rounded-lg transition-colors cursor-pointer">
+                                    <FileOutput className="w-3.5 h-3.5" /> Restore Data
+                                </button>
                                 <button onClick={clearAllActivities} className="text-xs flex items-center gap-1 font-semibold bg-red-50 text-red-600 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-colors">
                                     <Trash2 className="w-3.5 h-3.5" /> Hapus Semua
                                 </button>
