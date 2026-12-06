@@ -30,6 +30,7 @@ export const db = initializeFirestore(app, {
 import { ModulAjarGenerator } from './ModulAjarGenerator';
 import { NaskahSumatifGenerator } from './NaskahSumatifGenerator';
 import { MateriAjarGenerator } from './MateriAjarGenerator';
+import { PengolahanNilaiSumatif } from './PengolahanNilaiSumatif';
 import { 
     isSameSubject, 
     getSubjectKey, 
@@ -1963,6 +1964,19 @@ interface StudentRecord {
     address?: string;
     photo?: string;
     notes?: string;
+    previousEducation?: string;
+    fatherName?: string;
+    motherName?: string;
+    fatherJob?: string;
+    motherJob?: string;
+    parentStreet?: string;
+    parentVillage?: string;
+    parentDistrict?: string;
+    parentRegency?: string;
+    parentProvince?: string;
+    guardianName?: string;
+    guardianJob?: string;
+    guardianAddress?: string;
 }
 
 interface JournalRecord {
@@ -2437,6 +2451,20 @@ const DashboardView: React.FC<{
                             <p className="text-xs text-slate-500 mt-1">Kisi-kisi, naskah soal PG/Isian/Uraian, kunci & rubrik PPA 2026.</p>
                         </div>
                         <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-indigo-600">Buat Asesmen <ChevronRight className="w-3.5 h-3.5" /></span>
+                    </div>
+
+                    <div 
+                        onClick={() => onNavigate('pengolahan_sumatif')}
+                        className="bg-white border border-slate-200 rounded-2xl p-5 hover:border-emerald-500 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
+                    >
+                        <div>
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                                <Award className="w-5 h-5" />
+                            </div>
+                            <h4 className="font-bold text-slate-900 group-hover:text-emerald-600 transition-colors text-sm">Pengolahan Nilai Sumatif & Rapor</h4>
+                            <p className="text-xs text-slate-500 mt-1">Olah nilai ASAS/ASAT/ASAJ berbasis TP Prota terkunci & cetak PDF rapor resmi.</p>
+                        </div>
+                        <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-emerald-600">Olah Nilai & Rapor <ChevronRight className="w-3.5 h-3.5" /></span>
                     </div>
                 </div>
             </div>
@@ -9868,7 +9896,7 @@ const [apiKeyMessage, setApiKeyMessage] = useState<{ type: 'success' | 'error' |
 const [selectedAtps, setSelectedAtps] = useState<Record<string, Record<string, boolean>>>({});
 const [registerClass, setRegisterClass] = useState<string>('Kelas 1');
 
-  const [currentView, setCurrentView] = useState<'dashboard' | 'generator' | 'history' | 'modul_ajar' | 'materi_ajar' | 'calendar' | 'daftar_siswa' | 'jadwal_mengajar' | 'hari_efektif' | 'presensi' | 'kktp' | 'jurnal' | 'sumatif'>('dashboard');
+  const [currentView, setCurrentView] = useState<'dashboard' | 'generator' | 'history' | 'modul_ajar' | 'materi_ajar' | 'calendar' | 'daftar_siswa' | 'jadwal_mengajar' | 'hari_efektif' | 'presensi' | 'kktp' | 'jurnal' | 'sumatif' | 'pengolahan_sumatif'>('dashboard');
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [calendarPageTab, setCalendarPageTab] = useState<'all' | 'master' | 'analysis'>('all');
   const [selectedClass, setSelectedClass] = useState<string>(() => localStorage.getItem('prota_assigned_class') || FASES[0].classes[0]);
@@ -13729,6 +13757,18 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
                                 <span>Naskah Sumatif</span>
                             </button>
 
+                            {/* Menu 11b: Pengolahan Nilai Sumatif & Rapor */}
+                            <button
+                                onClick={() => {
+                                    setCurrentView('pengolahan_sumatif');
+                                    if (window.innerWidth < 1024) setIsSidebarOpen(false);
+                                }}
+                                className={`w-full px-3 py-2.5 rounded-2xl text-left flex items-center gap-3 font-semibold text-xs transition-all cursor-pointer ${currentView === 'pengolahan_sumatif' ? 'bg-emerald-50 text-emerald-800 font-bold shadow-2xs border border-emerald-200/80' : 'text-slate-600 hover:bg-slate-50'}`}
+                            >
+                                <Award className={`w-4 h-4 ${currentView === 'pengolahan_sumatif' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                                <span>Pengolahan Nilai Sumatif</span>
+                            </button>
+
                             {/* Menu 12: Materi Ajar */}
                             <button
                                 onClick={() => {
@@ -13914,6 +13954,18 @@ Hasilkan output HTML murni (div kontainer utama, tanpa tag <html>/<body>) dengan
                     setSelectedClass(cls);
                     setSelectedFase(getFaseForClass(cls));
                 }}
+                notify={notify}
+            />
+        ) : currentView === 'pengolahan_sumatif' ? (
+            <PengolahanNilaiSumatif
+                key={`pengolahan_sumatif-${restoreVersion}`}
+                user={user}
+                userIdentity={userIdentity}
+                selectedClass={selectedClass}
+                activities={activities}
+                lockedProtas={lockedProtas}
+                currentProtaData={data}
+                onNavigate={setCurrentView}
                 notify={notify}
             />
         ) : currentView === 'materi_ajar' ? (
